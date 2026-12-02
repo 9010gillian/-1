@@ -93,6 +93,19 @@ let settlementButtons = {
   home: null
 };
 
+// 宣告起始畫面「遊戲說明」模式狀態與按鈕矩形
+let showingInstructions = false;
+let guideBtn = { x: 0, y: 0, w: 0, h: 0 };
+let guideBackBtn = { x: 0, y: 0, w: 0, h: 0 };
+
+// 宣告手機／平板觸控控制狀態（第二至第四頁）
+let touchNavButtons = { left: null, right: null };
+let touchHeldLeft = false;
+let touchHeldRight = false;
+let touchJumpQueued = false;
+let lastTapLeftTime = 0;
+let lastTapRightTime = 0;
+
 let quizUI = {
   panelX: 0,
   panelY: 0,
@@ -318,6 +331,126 @@ function setup() {
   loadRewardCards();
 }
 
+// 判斷是否為手機／平板或窄螢幕裝置（第二至第四頁顯示左右移動按鈕）
+function isMobileOrTabletDevice() {
+  const hasTouch =
+    (typeof window !== 'undefined' && ('ontouchstart' in window || (navigator && navigator.maxTouchPoints > 0)));
+  return Boolean(hasTouch || width <= 1024);
+}
+
+function clearTouchMoveStates() {
+  touchHeldLeft = false;
+  touchHeldRight = false;
+  touchJumpQueued = false;
+}
+
+// 處理左或右按鈕按下（支援單擊移動、按住持續移動與點兩下往上跳）
+function handleDirectionButtonPress(dir) {
+  const now = millis();
+  if (dir === 'left') {
+    touchHeldLeft = true;
+    touchHeldRight = false;
+    if (now - lastTapLeftTime <= 320) {
+      touchJumpQueued = true;
+      lastTapLeftTime = 0;
+    } else {
+      lastTapLeftTime = now;
+    }
+  } else if (dir === 'right') {
+    touchHeldRight = true;
+    touchHeldLeft = false;
+    if (now - lastTapRightTime <= 320) {
+      touchJumpQueued = true;
+      lastTapRightTime = 0;
+    } else {
+      lastTapRightTime = now;
+    }
+  }
+}
+
+function handleDirectionButtonRelease(dir) {
+  if (dir === 'left') {
+    touchHeldLeft = false;
+  } else if (dir === 'right') {
+    touchHeldRight = false;
+  }
+}
+
+function isPointInsideRect(px, py, rectObj) {
+  if (!rectObj) return false;
+  return (
+    px >= rectObj.x - rectObj.w * 0.5 &&
+    px <= rectObj.x + rectObj.w * 0.5 &&
+    py >= rectObj.y - rectObj.h * 0.5 &&
+    py <= rectObj.y + rectObj.h * 0.5
+  );
+}
+
+// 繪製第二至第四頁的小型左右移動與雙擊跳躍按鈕（避開角色與嘴巴）
+function drawTouchMoveButtons() {
+  if (!isMobileOrTabletDevice()) {
+    touchNavButtons = { left: null, right: null };
+    return;
+  }
+  if (
+    currentScene !== 'clinic' &&
+    currentScene !== 'mouth' &&
+    currentScene !== 'next_stage' &&
+    currentScene !== 'after_stage'
+  ) {
+    touchNavButtons = { left: null, right: null };
+    return;
+  }
+
+  push();
+  colorMode(RGB, 255);
+
+  const btnSize = constrain(min(width, height) * 0.09, 44, 58);
+  const padX = max(14, btnSize * 0.28);
+  const padY = currentScene === 'mouth' ? 14 : 10;
+  const btnY = height - padY - btnSize * 0.5;
+  const leftX = padX + btnSize * 0.5;
+  const rightX = width - padX - btnSize * 0.5;
+
+  touchNavButtons.left = { x: leftX, y: btnY, w: btnSize, h: btnSize };
+  touchNavButtons.right = { x: rightX, y: btnY, w: btnSize, h: btnSize };
+
+  const activeLeft = touchHeldLeft || isPointInsideRect(mouseX, mouseY, touchNavButtons.left);
+  const activeRight = touchHeldRight || isPointInsideRect(mouseX, mouseY, touchNavButtons.right);
+
+  rectMode(CENTER);
+
+  noStroke();
+  fill(10, 22, 42, 85);
+  ellipse(leftX, btnY + 3, btnSize, btnSize);
+  stroke(255, 255, 255, 210);
+  strokeWeight(2);
+  fill(activeLeft ? color(42, 132, 235, 225) : color(28, 42, 66, 185));
+  ellipse(leftX, btnY, btnSize, btnSize);
+
+  noStroke();
+  fill(255, 255, 255);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(btnSize * 0.44);
+  text('←', leftX, btnY + 1);
+
+  noStroke();
+  fill(10, 22, 42, 85);
+  ellipse(rightX, btnY + 3, btnSize, btnSize);
+  stroke(255, 255, 255, 210);
+  strokeWeight(2);
+  fill(activeRight ? color(42, 132, 235, 225) : color(28, 42, 66, 185));
+  ellipse(rightX, btnY, btnSize, btnSize);
+
+  noStroke();
+  fill(255, 255, 255);
+  textSize(btnSize * 0.44);
+  text('→', rightX, btnY + 1);
+
+  pop();
+}
+
 // 依星星數決定寶箱打開出現的卡片名稱
 function getRewardCardByStars(stars) {
   if (stars >= 9) {
@@ -382,7 +515,6 @@ function buildThreeQuestions() {
 function buildStageUniqueDeck() {
   const deck = [];
 
-  // 1. 加入健保洗牙是非題
   for (let i = 0; i < NHI_SCALING_TF_QUESTIONS.length; i++) {
     const q = NHI_SCALING_TF_QUESTIONS[i];
     deck.push({
@@ -393,7 +525,6 @@ function buildStageUniqueDeck() {
     });
   }
 
-  // 2. 加入上下排牙齒圖選擇題（每顆牙齒的名稱題與萌發年齡題各自唯一）
   const rowConfigs = [
     { rowText: '上排', infoMap: UPPER_TOOTH_INFO },
     { rowText: '下排', infoMap: LOWER_TOOTH_INFO }
@@ -407,7 +538,6 @@ function buildStageUniqueDeck() {
       const targetKey = keys[kIdx];
       const targetInfo = infoMap[targetKey];
 
-      // 題型 A：依代號與名稱問萌發年齡
       const ageDistractors = [];
       for (const k of keys) {
         if (k === targetKey) continue;
@@ -428,7 +558,6 @@ function buildStageUniqueDeck() {
         tip: `${rowText} ${targetInfo.code} 為「${targetInfo.name}」，萌發年齡為 ${targetInfo.age}。`
       });
 
-      // 題型 B：依代號與萌發年齡問牙齒名稱
       const nameDistractors = [];
       for (const k of keys) {
         if (k === targetKey) continue;
@@ -475,6 +604,8 @@ function popUniqueStageQuestion() {
 // 初始化進入第四個頁面（next_stage）
 function enterNextStageScene() {
   currentScene = 'next_stage';
+  showingInstructions = false;
+  clearTouchMoveStates();
   if (mouthAnsweredCount === 0 && starScore <= 0) {
     starScore = TOTAL_QUIZ_COUNT;
   } else {
@@ -502,6 +633,8 @@ function enterNextStageScene() {
 // 作答完成後進入結算畫面
 function enterAfterStageScene() {
   currentScene = 'after_stage';
+  showingInstructions = false;
+  clearTouchMoveStates();
   fallingItems = [];
   stageActiveQuestion = null;
   stageAnswerState = null;
@@ -539,6 +672,8 @@ function spawnFallingItem() {
 // 進入第三個頁面時初始化：隨機選一顆蛀牙，重置得分與三題不重複關卡
 function enterMouthChallengeScene() {
   currentScene = 'mouth';
+  showingInstructions = false;
+  clearTouchMoveStates();
   starScore = 0;
   mouthAnsweredCount = 0;
   mouthCorrectCount = 0;
@@ -768,13 +903,15 @@ function updateStageSidekick() {
     stageSidekick.vx = 0;
     stageSidekick.isMoving = false;
     stageSidekick.y = m.standingCenterY;
+    touchJumpQueued = false;
     return;
   }
 
   const moveSpeed = max(3.8, width * 0.0048);
-  const pressingLeft = keyIsDown(LEFT_ARROW) || keyIsDown(65);
-  const pressingRight = keyIsDown(RIGHT_ARROW) || keyIsDown(68);
-  const pressingUp = keyIsDown(UP_ARROW) || keyIsDown(87);
+  const pressingLeft = keyIsDown(LEFT_ARROW) || keyIsDown(65) || touchHeldLeft;
+  const pressingRight = keyIsDown(RIGHT_ARROW) || keyIsDown(68) || touchHeldRight;
+  const pressingUp = keyIsDown(UP_ARROW) || keyIsDown(87) || touchJumpQueued;
+  touchJumpQueued = false;
 
   stageSidekick.vx = 0;
   stageSidekick.isMoving = false;
@@ -915,7 +1052,6 @@ function drawFallingBombItem(item) {
   rotate(item.rot);
   const r = item.r;
 
-  // 導火線與火花
   noFill();
   stroke(75, 55, 38);
   strokeWeight(3);
@@ -928,18 +1064,15 @@ function drawFallingBombItem(item) {
   fill(255, 95, 45);
   ellipse(r * 0.56, -r * 1.08, sparkPulse * 0.5, sparkPulse * 0.5);
 
-  // 炸彈本體
   fill(36, 42, 54);
   stroke(22, 26, 34);
   strokeWeight(2.5);
   ellipse(0, 0, r * 1.85, r * 1.85);
 
-  // 高光
   noStroke();
   fill(255, 255, 255, 70);
   ellipse(-r * 0.35, -r * 0.35, r * 0.45, r * 0.32);
 
-  // 警告符號
   fill(255, 110, 95);
   textAlign(CENTER, CENTER);
   textStyle(BOLD);
@@ -1058,7 +1191,6 @@ function drawStageQuestionPanel() {
   strokeWeight(2.5);
   rect(panelX, panelY, panelW, panelH, 12);
 
-  // 題目文字區
   fill(245, 249, 254);
   stroke(80, 102, 132);
   strokeWeight(1.5);
@@ -1082,11 +1214,7 @@ function drawStageQuestionPanel() {
       const rectObj = { x: panelX, y: cy, w: innerW, h: optH, index: i };
       stageMcqRects.push(rectObj);
 
-      const isHover =
-        mouseX >= rectObj.x - rectObj.w * 0.5 &&
-        mouseX <= rectObj.x + rectObj.w * 0.5 &&
-        mouseY >= rectObj.y - rectObj.h * 0.5 &&
-        mouseY <= rectObj.y + rectObj.h * 0.5;
+      const isHover = isPointInsideRect(mouseX, mouseY, rectObj);
 
       let fillCol = isHover ? color(220, 236, 255) : color(250, 252, 255);
       let strokeCol = color(58, 84, 118);
@@ -1120,17 +1248,8 @@ function drawStageQuestionPanel() {
     stageTfRects.circle = { x: circleX, y: btnY, w: btnW, h: btnH };
     stageTfRects.cross = { x: crossX, y: btnY, w: btnW, h: btnH };
 
-    const hoverCircle =
-      mouseX >= circleX - btnW * 0.5 &&
-      mouseX <= circleX + btnW * 0.5 &&
-      mouseY >= btnY - btnH * 0.5 &&
-      mouseY <= btnY + btnH * 0.5;
-
-    const hoverCross =
-      mouseX >= crossX - btnW * 0.5 &&
-      mouseX <= crossX + btnW * 0.5 &&
-      mouseY >= btnY - btnH * 0.5 &&
-      mouseY <= btnY + btnH * 0.5;
+    const hoverCircle = isPointInsideRect(mouseX, mouseY, stageTfRects.circle);
+    const hoverCross = isPointInsideRect(mouseX, mouseY, stageTfRects.cross);
 
     let circleFill = hoverCircle ? color(62, 188, 122) : color(38, 162, 98);
     if (stageAnswerState && stageAnswerState.chosen === 'O') {
@@ -1181,11 +1300,7 @@ function drawStageQuestionPanel() {
       text(tipLines[i], panelX, tStartY + i * 21);
     }
 
-    const hoverNext =
-      mouseX >= panelX - nextW * 0.5 &&
-      mouseX <= panelX + nextW * 0.5 &&
-      mouseY >= nextY - nextBtnH * 0.5 &&
-      mouseY <= nextY + nextBtnH * 0.5;
+    const hoverNext = isPointInsideRect(mouseX, mouseY, stageTfRects.next);
 
     stroke(25, 65, 115);
     strokeWeight(1.8);
@@ -1238,11 +1353,7 @@ function drawStageFailedScreen() {
   const btnY = boxY + 56;
   stageFailReturnBtn = { x: boxX, y: btnY, w: btnW, h: btnH };
 
-  const hoverReturn =
-    mouseX >= boxX - btnW * 0.5 &&
-    mouseX <= boxX + btnW * 0.5 &&
-    mouseY >= btnY - btnH * 0.5 &&
-    mouseY <= btnY + btnH * 0.5;
+  const hoverReturn = isPointInsideRect(mouseX, mouseY, stageFailReturnBtn);
 
   stroke(25, 65, 115);
   strokeWeight(1.8);
@@ -1281,7 +1392,7 @@ function drawStarShape(cx, cy, outerR, innerR, scaleVal, alphaVal = 255) {
   pop();
 }
 
-// 繪製四角閃耀星芒（對照附圖寶箱左上與右上角的金色四角星）[cite: 4]
+// 繪製四角閃耀星芒（對照附圖寶箱左上與右上角的金色四角星）
 function drawFourPointSparkle(cx, cy, r, alphaVal = 255) {
   push();
   translate(cx, cy);
@@ -1297,7 +1408,7 @@ function drawFourPointSparkle(cx, cy, r, alphaVal = 255) {
   pop();
 }
 
-// 繪製寶箱圖示（對照附圖紅底＋金框＋圓拱上蓋＋中央鎖孔＋發光效果）[cite: 4]
+// 繪製寶箱圖示（對照附圖紅底＋金框＋圓拱上蓋＋中央鎖孔＋發光效果）
 function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   if (popScale <= 0.01) return;
   push();
@@ -1307,7 +1418,6 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   const s = min(w, h) / 130;
   scale(s);
 
-  // 寶箱發光光暈（呼吸脈動）
   const glowPulse = 1 + sin(frameCount * 0.12) * 0.09;
   noStroke();
   fill(255, 218, 72, 42);
@@ -1317,7 +1427,6 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   fill(255, 246, 178, 92);
   ellipse(0, 0, 126 * glowPulse, 102 * glowPulse);
 
-  // 周圍金色四角星芒（對照圖片左上 2 顆、右上 3 顆）[cite: 4]
   const sparkPulse = 0.88 + sin(frameCount * 0.14) * 0.16;
   drawFourPointSparkle(-86, -42, 16 * sparkPulse, 240);
   drawFourPointSparkle(-62, -68, 13 * sparkPulse, 230);
@@ -1325,11 +1434,9 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   drawFourPointSparkle(90, -68, 13 * sparkPulse, 230);
   drawFourPointSparkle(98, -28, 14 * sparkPulse, 240);
 
-  // 底部陰影
   fill(8, 12, 24, 120);
   ellipse(2, 62, 145, 26);
 
-  // 寶箱主體（略帶斜角透視感，左正面 + 右側面）[cite: 4]
   const redMain = color(156, 20, 32);
   const redSide = color(122, 14, 24);
   const goldLight = color(252, 202, 68);
@@ -1337,7 +1444,6 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   const goldDark = color(196, 138, 26);
   const rivetCol = color(198, 140, 28);
 
-  // --- 下半部箱身 ---
   noStroke();
   fill(goldMid);
   beginShape();
@@ -1399,7 +1505,6 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
     endShape(CLOSE);
   }
 
-  // --- 上半部圓拱蓋（隨 openAmount 向上掀開）---
   push();
   translate(0, -openAmount * 22);
   rotate(-openAmount * 0.14);
@@ -1453,7 +1558,6 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
 
   pop();
 
-  // --- 中央水滴型金色鎖扣與黑色鑰匙孔 ---
   push();
   translate(-22, 8);
   fill(goldDark);
@@ -1474,7 +1578,7 @@ function drawTreasureChest(cx, cy, w, h, popScale, openAmount) {
   pop();
 }
 
-// 繪製寶箱打開後彈出的卡片（不發光，上下柔和移動，支援位置與縮放插值）
+// 繪製寶箱打開後彈出的卡片（放大顯示、不發光、上下柔和移動）
 function drawRevealedRewardCard(cx, cy, cardName, popScale, enableBob = true) {
   if (popScale <= 0.01) return;
   push();
@@ -1483,25 +1587,23 @@ function drawRevealedRewardCard(cx, cy, cardName, popScale, enableBob = true) {
   scale(popScale);
   rectMode(CENTER);
 
-  const cardW = min(270, max(200, width * 0.24));
-  const cardH = min(325, max(245, height * 0.39));
+  const cardW = min(350, max(255, width * 0.34), width - 36);
+  const cardH = min(420, max(305, height * 0.52), height - 110);
 
-  // 卡片柔和陰影（不發光）
   noStroke();
-  fill(5, 8, 18, 120);
-  rect(4, 8, cardW, cardH, 16);
+  fill(5, 8, 18, 125);
+  rect(5, 10, cardW, cardH, 18);
 
-  // 卡片底框
   fill(255, 255, 255);
   stroke(46, 62, 90);
-  strokeWeight(3);
-  rect(0, 0, cardW, cardH, 16);
+  strokeWeight(3.5);
+  rect(0, 0, cardW, cardH, 18);
 
   const entry = rewardCardImages[cardName];
   if (entry && entry.loaded && entry.img && entry.img.width > 0) {
-    const imgPad = 14;
+    const imgPad = 16;
     const maxImgW = cardW - imgPad * 2;
-    const maxImgH = cardH - 72;
+    const maxImgH = cardH - 82;
     const aspect = entry.img.width / entry.img.height;
     let drawW = maxImgW;
     let drawH = drawW / aspect;
@@ -1510,43 +1612,41 @@ function drawRevealedRewardCard(cx, cy, cardName, popScale, enableBob = true) {
       drawW = drawH * aspect;
     }
     imageMode(CENTER);
-    image(entry.img, 0, -14, drawW, drawH);
+    image(entry.img, 0, -16, drawW, drawH);
   } else {
     fill(244, 248, 254);
     stroke(120, 145, 180);
-    strokeWeight(1.8);
-    rect(0, -16, cardW - 28, cardH - 86, 12);
+    strokeWeight(2);
+    rect(0, -18, cardW - 32, cardH - 96, 14);
 
     noStroke();
     fill(236, 174, 24);
-    textSize(34);
-    text('★', 0, -52);
+    textSize(42);
+    text('★', 0, -64);
 
     fill(30, 52, 82);
     textStyle(BOLD);
-    textSize(22);
-    text(cardName, 0, -4);
+    textSize(28);
+    text(cardName, 0, -6);
   }
 
-  // 底部卡片名稱標籤（確保不超出卡片寬度）
   const labelStr = `獲得卡片：${cardName}`;
-  let labelSize = 17;
+  let labelSize = 21;
   textStyle(BOLD);
   textSize(labelSize);
-  while (textWidth(labelStr) > cardW - 24 && labelSize > 11) {
+  while (textWidth(labelStr) > cardW - 28 && labelSize > 13) {
     labelSize -= 0.5;
     textSize(labelSize);
   }
   fill(34, 54, 84);
   noStroke();
   textAlign(CENTER, CENTER);
-  text(labelStr, 0, cardH * 0.5 - 24);
+  text(labelStr, 0, cardH * 0.5 - 28);
 
   pop();
 }
 
-// 繪製結算畫面牙齒形狀的按鈕（「再玩一次」、「回初始頁面」）：
-// 牙齒放大、字體變大，且嚴格限制字體大小不得超出牙齒範圍
+// 繪製結算畫面牙齒形狀的按鈕（「再玩一次」、「回初始頁面」）
 function drawSettlementToothButton(cx, cy, ps, labelLines, isHover) {
   push();
   translate(cx, cy);
@@ -1555,26 +1655,22 @@ function drawSettlementToothButton(cx, cy, ps, labelLines, isHover) {
 
   const scaleX = 1.56;
   const scaleY = 1.48;
-  // 牙齒可容納文字的安全寬度與高度上限
   const safeMaxTextW = 19.5 * ps * scaleX * 0.84;
   const safeMaxTextH = 18.0 * ps * scaleY * 0.72;
 
   push();
   scale(scaleX, scaleY);
 
-  // 陰影
   noStroke();
   fill(6, 10, 22, 135);
   ellipse(0, 12.6 * ps, 15.0 * ps, 3.8 * ps);
 
-  // 牙齒本體
   fill(isHover ? color(255, 252, 232) : color(248, 250, 253));
   stroke(38, 44, 58);
   strokeWeight(max(2.4, ps * 1.2));
   strokeJoin(ROUND);
   drawToothShapePath(ps);
 
-  // 立體陰影與高光
   noStroke();
   fill(212, 222, 236, 175);
   ellipse(5.8 * ps, -1.0 * ps, 6.2 * ps, 15.0 * ps);
@@ -1590,7 +1686,6 @@ function drawSettlementToothButton(cx, cy, ps, labelLines, isHover) {
   drawToothShapePath(ps);
   pop();
 
-  // 計算不超出牙齒的最大字體大小
   const lines = Array.isArray(labelLines) ? labelLines : [labelLines];
   let fSize = max(18, ps * 4.4);
   textAlign(CENTER, CENTER);
@@ -1624,24 +1719,18 @@ function drawSettlementToothButton(cx, cy, ps, labelLines, isHover) {
   pop();
 }
 
-// 第四個頁面作答完成後的結算畫面（深色背景）：
-// 1. 最上方顯示累計答對題數（第三頁面 + 第四頁面）
-// 2. 星星依序一個一個放大再縮小排列，接著跑到答對題數下方
-// 3. 接著寶箱彈出來打開並發光，卡片彈出來上下移動（不發光）
-// 4. 卡片跳出 3 秒後，卡片縮小到右上方，寶箱移到左上方，接著牙齒從下方冒出到中間
+// 第四個頁面作答完成後的結算畫面（深色背景）
 function drawAfterStageScene() {
   cursor(ARROW);
   push();
   colorMode(RGB, 255);
 
-  // 深色背景
   background(18, 24, 42);
   noStroke();
   fill(26, 36, 62, 180);
   rectMode(CORNER);
   rect(0, 0, width, height * 0.55);
 
-  // 深色背景微光點綴
   for (let i = 0; i < 18; i++) {
     const sx = ((i * 197 + 43) % max(1, width));
     const sy = ((i * 131 + 29) % max(1, floor(height * 0.85)));
@@ -1666,22 +1755,18 @@ function drawAfterStageScene() {
   const cardPopStartFrame = chestOpenStartFrame + chestOpenDuration;
   const cardPopDuration = 18;
 
-  // 卡片跳出後停留 3 秒（以 60fps 計約 180 影格），再縮小到右上方、寶箱移到左上方
   const cardShownFrame = cardPopStartFrame + cardPopDuration;
   const holdThreeSecondsFrames = 180;
   const relocateStartFrame = cardShownFrame + holdThreeSecondsFrames;
   const relocateDuration = 28;
   const relocateDoneFrame = relocateStartFrame + relocateDuration;
 
-  // 卡片縮小到右上方與寶箱移到左上方完成後，牙齒從下方冒出到中間
   const toothRiseStartFrame = relocateDoneFrame + 4;
   const toothRiseDuration = 24;
 
-  // 加總第三頁面與第四頁面的答對題數與總題數
   const combinedCorrect = mouthCorrectCount + stageCorrectCount;
   const combinedTotal = mouthAnsweredCount + stageAnsweredCount;
 
-  // 1. 最上方顯示答對題數
   const topBoxW = min(460, width - 36);
   const topBoxH = 58;
   const topBoxX = width * 0.5;
@@ -1704,7 +1789,6 @@ function drawAfterStageScene() {
   textSize(20);
   text(`答對題數：${combinedCorrect} / ${combinedTotal} 題`, topBoxX, topBoxY + 1);
 
-  // 2. 星星依序一個一個放大再縮小排列，接著跑到答對題數下方
   const starRowY = topBoxY + topBoxH * 0.5 + 28;
   const starSpacing = min(38, max(24, (width - 80) / max(1, totalStars)));
   const starRowStartX = width * 0.5 - ((totalStars - 1) * starSpacing) * 0.5;
@@ -1733,7 +1817,6 @@ function drawAfterStageScene() {
     drawStarShape(rowX, curY, 14, 6.5, popScale, 255);
   }
 
-  // 3. 寶箱彈出並打開並發光，卡片彈出上下移動（不發光），3 秒後卡片縮小到右上方、寶箱移到左上方
   if (elapsed >= chestPopStartFrame) {
     const rawChestT = constrain((elapsed - chestPopStartFrame) / chestPopDuration, 0, 1);
     chestPopProgress = 1 - pow(1 - rawChestT, 3) * (1 - 0.15 * sin(rawChestT * PI));
@@ -1744,26 +1827,24 @@ function drawAfterStageScene() {
     const relocateT = constrain((elapsed - relocateStartFrame) / relocateDuration, 0, 1);
     const easedRelocate = 1 - pow(1 - relocateT, 3);
 
-    const initialCenterY = max(starRowY + 125, height * 0.52);
+    const initialCenterY = max(starRowY + 145, height * 0.53);
     const hasCard = elapsed >= cardPopStartFrame && cardPopProgress > 0.02;
 
-    // 初始位置（卡片彈出時）
-    const initChestX = hasCard ? width * 0.5 - min(200, width * 0.21) : width * 0.5;
-    const initChestY = hasCard ? initialCenterY + 26 : initialCenterY;
-    const initChestScale = chestPopProgress * (hasCard ? 1.0 : 1.15);
+    const initChestX = hasCard ? width * 0.5 - min(230, width * 0.25) : width * 0.5;
+    const initChestY = hasCard ? initialCenterY + 34 : initialCenterY;
+    const initChestScale = chestPopProgress * (hasCard ? 0.96 : 1.15);
 
-    const initCardX = width * 0.5 + min(75, width * 0.07);
-    const initCardY = initialCenterY - 14;
-    const initCardScale = cardPopProgress;
+    const initCardX = width * 0.5 + min(92, width * 0.09);
+    const initCardY = initialCenterY - 12;
+    const initCardScale = cardPopProgress * 1.15;
 
-    // 目標位置：寶箱到左上方，卡片縮小到右上方
     const cornerChestX = min(135, max(92, width * 0.13));
     const cornerChestY = max(135, starRowY + 72);
     const cornerChestScale = 0.72;
 
     const cornerCardX = width - min(125, max(86, width * 0.12));
     const cornerCardY = max(155, starRowY + 92);
-    const cornerCardScale = 0.46;
+    const cornerCardScale = 0.48;
 
     const curChestX = lerp(initChestX, cornerChestX, easedRelocate);
     const curChestY = lerp(initChestY, cornerChestY, easedRelocate);
@@ -1780,7 +1861,6 @@ function drawAfterStageScene() {
     }
   }
 
-  // 4. 接著牙齒從下方冒出到中間（加大牙齒與字體，不超出牙齒）
   if (elapsed >= toothRiseStartFrame) {
     const riseT = constrain((elapsed - toothRiseStartFrame) / toothRiseDuration, 0, 1);
     const easedRise = 1 - pow(1 - riseT, 3);
@@ -1808,17 +1888,8 @@ function drawAfterStageScene() {
     settlementButtons.retry = { x: retryX, y: retryY, w: hitW, h: hitH };
     settlementButtons.home = { x: homeX, y: homeY, w: hitW, h: hitH };
 
-    const hoverRetry =
-      mouseX >= retryX - hitW * 0.5 &&
-      mouseX <= retryX + hitW * 0.5 &&
-      mouseY >= retryY - hitH * 0.5 &&
-      mouseY <= retryY + hitH * 0.5;
-
-    const hoverHome =
-      mouseX >= homeX - hitW * 0.5 &&
-      mouseX <= homeX + hitW * 0.5 &&
-      mouseY >= homeY - hitH * 0.5 &&
-      mouseY <= homeY + hitH * 0.5;
+    const hoverRetry = isPointInsideRect(mouseX, mouseY, settlementButtons.retry);
+    const hoverHome = isPointInsideRect(mouseX, mouseY, settlementButtons.home);
 
     if (hoverRetry || hoverHome) {
       cursor(HAND);
@@ -1828,6 +1899,7 @@ function drawAfterStageScene() {
     drawSettlementToothButton(homeX, homeY, ps, ['回初始', '頁面'], hoverHome);
   }
 
+  drawTouchMoveButtons();
   pop();
 }
 
@@ -1859,6 +1931,8 @@ function spawnCharacter2() {
 // 重置狀態並返回初始頁面
 function resetToStartScene() {
   currentScene = 'start';
+  showingInstructions = false;
+  clearTouchMoveStates();
   challengeChoice = 'none';
   cavityFound = false;
   quizAnswerResult = null;
@@ -1899,9 +1973,10 @@ function updateCharacter1() {
   }
 
   const moveSpeed = max(3.5, width * 0.0045);
-  const pressingLeft = keyIsDown(LEFT_ARROW) || keyIsDown(65);
-  const pressingRight = keyIsDown(RIGHT_ARROW) || keyIsDown(68);
-  const pressingUp = keyIsDown(UP_ARROW) || keyIsDown(87);
+  const pressingLeft = keyIsDown(LEFT_ARROW) || keyIsDown(65) || touchHeldLeft;
+  const pressingRight = keyIsDown(RIGHT_ARROW) || keyIsDown(68) || touchHeldRight;
+  const pressingUp = keyIsDown(UP_ARROW) || keyIsDown(87) || touchJumpQueued;
+  touchJumpQueued = false;
 
   char1.vx = 0;
   char1.isMoving = false;
@@ -2015,23 +2090,18 @@ function drawNextStageScene() {
   }
   translate(shakeOffsetX, 0);
 
-  // 淺藍色背景
   background(198, 232, 248);
 
-  // 柔和淺藍漸層層次
   noStroke();
   fill(178, 222, 244, 140);
   rectMode(CORNER);
   rect(0, height * 0.25, width, height * 0.52);
 
-  // 下半部咖啡磚頭地板（固定 4 層，位置調低並緊貼畫面底部）
   const { floorH, floorTopY, brickH, brickW, mortar } = getNextStageBrickFloorMetrics();
 
-  // 磚縫底色（深棕泥縫）
   fill(88, 52, 32);
   rect(0, floorTopY, width, floorH);
 
-  // 地板頂部邊界線
   stroke(74, 42, 24);
   strokeWeight(2);
   line(0, floorTopY, width, floorTopY);
@@ -2061,7 +2131,6 @@ function drawNextStageScene() {
         3
       );
 
-      // 磚塊上方高光與下方陰影
       fill(red + 26, green + 20, blue + 14, 110);
       rect(
         bx + mortar * 0.5 + 1,
@@ -2082,7 +2151,6 @@ function drawNextStageScene() {
     }
   }
 
-  // 更新與繪製掉落的牙齒與炸彈
   updateFallingItemsAndCollisions();
   for (let i = 0; i < fallingItems.length; i++) {
     const item = fallingItems[i];
@@ -2093,18 +2161,13 @@ function drawNextStageScene() {
     }
   }
 
-  // 更新並繪製站在咖啡磚頭上的配角
   updateStageSidekick();
   drawStageSidekick();
 
-  // 左上角星星得分與作答進度欄
   drawNextStageScoreboard();
-
-  // 碰到牙齒時出題面板
   drawStageQuestionPanel();
-
-  // 星星扣完時顯示挑戰失敗畫面
   drawStageFailedScreen();
+  drawTouchMoveButtons();
 
   pop();
 }
@@ -2142,7 +2205,100 @@ function drawNextStageScoreboard() {
   pop();
 }
 
+// 繪製第一頁「遊戲說明」全黑背景＋白色字體＋下方「返回頁面」按鈕
+function drawInstructionsScreen() {
+  cursor(ARROW);
+  push();
+  colorMode(RGB, 255);
+  background(0, 0, 0);
+
+  const maxTextW = min(680, width - 56);
+  const bodySize = constrain(min(width * 0.036, height * 0.03), 15, 22);
+  const lineH = bodySize * 1.65;
+
+  const guideLines = [
+    '【遊戲說明】',
+    '1. 牙醫室探索：移動角色靠近配角並按下「挑戰」，即可進入大嘴巴尋蛀牙關卡。',
+    '2. 放大鏡找蛀牙：移動放大鏡檢查牙齒並回答護牙是非題（○／×），累積星星。',
+    '3. 接牙齒閃炸彈：移動並跳躍接住掉落牙齒作答（牙齒名稱、萌發年齡與健保洗牙），避開炸彈。',
+    '4. 手機／平板操作：左下「←」與右下「→」可左右移動，同一方向按鈕點兩下可往上跳。',
+    '5. 結算開寶箱：完成挑戰後開啟寶箱獲得專屬卡片，並可選擇再玩一次或回初始頁面。'
+  ];
+
+  let wrappedAll = [];
+  for (let i = 0; i < guideLines.length; i++) {
+    const rawLine = guideLines[i];
+    const isTitle = i === 0;
+    const parts = wrapTextToLines(rawLine, maxTextW, isTitle ? bodySize * 1.25 : bodySize, true);
+    for (let j = 0; j < parts.length; j++) {
+      wrappedAll.push({ text: parts[j], isTitle });
+    }
+    if (i === 0) {
+      wrappedAll.push({ text: '', isTitle: false });
+    }
+  }
+
+  const btnW = max(170, min(230, width * 0.28));
+  const btnH = max(46, min(58, height * 0.08));
+  const blockH = wrappedAll.length * lineH;
+  const totalContentH = blockH + 28 + btnH;
+  const startY = max(28, (height - totalContentH) * 0.5) + bodySize * 0.5;
+
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  noStroke();
+  fill(255, 255, 255);
+
+  for (let i = 0; i < wrappedAll.length; i++) {
+    const item = wrappedAll[i];
+    if (!item.text) continue;
+    textSize(item.isTitle ? bodySize * 1.25 : bodySize);
+    text(item.text, width * 0.5, startY + i * lineH);
+  }
+
+  const backY = startY + blockH + 26 + btnH * 0.5;
+  guideBackBtn = { x: width * 0.5, y: backY, w: btnW, h: btnH };
+
+  const hoverBack = isPointInsideRect(mouseX, mouseY, guideBackBtn);
+  if (hoverBack) {
+    cursor(HAND);
+  }
+
+  rectMode(CENTER);
+  stroke(255, 255, 255);
+  strokeWeight(2.2);
+  fill(hoverBack ? color(55, 130, 225) : color(28, 28, 34));
+  rect(guideBackBtn.x, guideBackBtn.y, guideBackBtn.w, guideBackBtn.h, 10);
+
+  noStroke();
+  fill(255, 255, 255);
+  textSize(max(17, min(22, btnH * 0.42)));
+  text('返回頁面', guideBackBtn.x, guideBackBtn.y + 1);
+
+  pop();
+}
+
+// 計算第一頁「遊戲開始」與下方的「遊戲說明」按鈕位置
+function getStartSceneButtonLayout(startCenterY, ps) {
+  const startW = max(185, ps * 41);
+  const startH = max(54, ps * 12);
+  const guideW = max(175, ps * 38);
+  const guideH = max(44, ps * 10);
+  const gapY = max(26, ps * 5.2);
+  const guideCenterY = startCenterY + startH * 0.5 + gapY + guideH * 0.5;
+
+  return {
+    start: { x: width * 0.5, y: startCenterY, w: startW, h: startH },
+    guide: { x: width * 0.5, y: guideCenterY, w: guideW, h: guideH }
+  };
+}
+
 function drawStartScene() {
+  if (showingInstructions) {
+    drawInstructionsScreen();
+    return;
+  }
+
   background(20, 50, 100);
 
   if (bgLoaded && bgImg && bgImg.width > 0) {
@@ -2164,7 +2320,7 @@ function drawStartScene() {
   const spacingPx = (toothGridW + 8.5) * pixelSize;
   const totalWidth = spacingPx * (toothLabels.length - 1);
   const startX = width * 0.5 - totalWidth * 0.5;
-  const centerY = height * 0.37;
+  const centerY = height * 0.34;
 
   for (let i = 0; i < toothLabels.length; i++) {
     const tx = startX + spacingPx * i;
@@ -2176,9 +2332,13 @@ function drawStartScene() {
 
   const toothBottomY = centerY + 12 * pixelSize * 1.42;
   const btnFloatY = sin(frameCount * 0.07) * max(5, pixelSize * 1.2);
-  const btnCenterY = toothBottomY + max(110, pixelSize * 20) + btnFloatY;
+  const startBtnCenterY = toothBottomY + max(76, pixelSize * 13.5) + btnFloatY;
+  const layout = getStartSceneButtonLayout(startBtnCenterY, pixelSize);
+  startBtn = layout.start;
+  guideBtn = layout.guide;
 
-  drawStartButton(width * 0.5, btnCenterY, pixelSize);
+  drawStartButton(startBtn, pixelSize);
+  drawGuideButtonBelowStart(guideBtn, pixelSize);
 }
 
 function drawClinicScene() {
@@ -2211,6 +2371,8 @@ function drawClinicScene() {
     updateCharacter1();
     drawCharacter1();
   }
+
+  drawTouchMoveButtons();
 }
 
 // 繪製單顆牙齒（含正常牙齒與隨機蛀牙外觀）
@@ -2262,7 +2424,7 @@ function drawSweatDrop(pg, x, y, r) {
   pg.pop();
 }
 
-// 將全螢幕大嘴巴場景繪製到指定畫布（含舌頭擺動、未找到蛀牙時鼻子微動與冒汗）
+// 將全螢幕大嘴巴場景繪製到指定畫布
 function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
   const w = pg.width;
   const h = pg.height;
@@ -2276,10 +2438,8 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
 
   pg.push();
 
-  // 1. 全螢幕柔和粉膚色底色
   pg.background(251, 218, 212);
 
-  // 2. 右側小耳朵剪影（貼近畫面右側邊緣）
   const earW = w * 0.085;
   const earH = h * 0.24;
   const earX = w * 0.945;
@@ -2293,7 +2453,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
   pg.strokeWeight(max(2, minDim * 0.004));
   pg.arc(earX - earW * 0.08, earY, earW * 0.42, earH * 0.45, -HALF_PI * 0.65, HALF_PI * 0.65);
 
-  // 3. 上方鼻孔區域（放大鏡還沒找到蛀牙時鼻子會動且會冒汗）
   const noseW = min(w * 0.22, 220);
   const noseH = min(h * 0.13, 105);
   const noseBaseY = h * 0.075;
@@ -2315,7 +2474,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
   pg.ellipse(noseX - nostrilOffsetX, noseY + noseH * 0.03, nostrilW, nostrilH);
   pg.ellipse(noseX + nostrilOffsetX, noseY + noseH * 0.03, nostrilW, nostrilH);
 
-  // 未找到蛀牙時在鼻翼與臉頰冒汗
   if (isSweatingAndNoseMoving) {
     const dropR = max(5, minDim * 0.011);
     const cycle1 = (frameCount * 0.035) % 1;
@@ -2335,7 +2493,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
     );
   }
 
-  // 4. 全螢幕方形圓角大嘴巴尺寸
   const mouthW = w * 0.86;
   const mouthH = h * 0.78;
   const mouthY = h * 0.565;
@@ -2345,23 +2502,19 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
   const mouthTop = mouthY - mouthH * 0.5;
   const mouthBottom = mouthY + mouthH * 0.5;
 
-  // 外唇粉膚色邊框
   pg.rectMode(CENTER);
   pg.noStroke();
   pg.fill(246, 202, 196);
   pg.rect(cx, mouthY, mouthW + max(18, minDim * 0.026), mouthH + max(18, minDim * 0.026), mouthR + 10);
 
-  // 5. 口腔剪裁區域：確保牙齦與牙齒嚴格貼合在嘴巴內、不超出嘴巴
   const ctx = pg.drawingContext;
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(mouthLeft, mouthTop, mouthW, mouthH, mouthR);
   ctx.clip();
 
-  // 深紅口腔內壁
   pg.background(118, 10, 12);
 
-  // 粉紅舌頭（進入第三個畫面後持續擺動）
   const tongueW = mouthW * 0.78;
   const tongueH = mouthH * 0.42;
   const tongueSwayX = sin(frameCount * 0.075) * (mouthW * 0.045);
@@ -2403,7 +2556,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
     return getLowerArchY(x) - lowerGumH * 0.22;
   }
 
-  // 6. 先畫上排牙齒（16 顆，索引 0~15）
   const upperTeethSpecs = [
     [0.76, 0.62, 0.26],
     [0.86, 0.68, 0.28],
@@ -2460,7 +2612,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
     });
   }
 
-  // 7. 先畫下排牙齒（16 顆，索引 16~31）
   const lowerTeethSpecs = [
     [0.74, 0.60, 0.26],
     [0.84, 0.65, 0.28],
@@ -2517,7 +2668,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
     });
   }
 
-  // 8. 再畫上下粉嫩牙齦帶，包覆牙齒根部並讓牙冠自然超出牙齦
   const gumSteps = 32;
   pg.noStroke();
   pg.fill(236, 152, 144);
@@ -2544,7 +2694,6 @@ function renderMouthArtwork(pg, isSweatingAndNoseMoving) {
 
   ctx.restore();
 
-  // 9. 嘴唇外緣描邊
   pg.noFill();
   pg.stroke(230, 164, 156);
   pg.strokeWeight(max(3, minDim * 0.006));
@@ -2740,9 +2889,9 @@ function drawToothSubtitle(targetTooth) {
 
   push();
   const subW = min(max(320, width * 0.46), width - 48);
-  const subH = 52;
+  const subH = 48;
   const subX = width * 0.5;
-  const subY = height - subH * 0.5 - 20;
+  const subY = height - subH * 0.5 - 22;
 
   const cavityTag = targetTooth.isCavity ? '【蛀牙！】' : '';
   const fullText = `${cavityTag}${targetTooth.rowLabel} ${targetTooth.code}：${targetTooth.name}（${targetTooth.age}）`;
@@ -2812,7 +2961,6 @@ function drawRightSidekickAndQuiz() {
 
   const isAnsweredCorrectly = quizAnswerResult !== null && quizAnswerResult.isCorrect;
 
-  // 右側配角顯示（答對時蹲下）
   const r2SheetW = isAnsweredCorrectly ? SIDEKICK_CROUCH_SHEET_WIDTH : SIDEKICK1_SHEET_WIDTH;
   const r2SheetH = isAnsweredCorrectly ? SIDEKICK_CROUCH_SHEET_HEIGHT : SIDEKICK1_SHEET_HEIGHT;
   const r2Frames = isAnsweredCorrectly ? SIDEKICK_CROUCH_FRAME_COUNT : SIDEKICK1_FRAME_COUNT;
@@ -2848,7 +2996,6 @@ function drawRightSidekickAndQuiz() {
     text(isAnsweredCorrectly ? '配角蹲下' : '配角出題中', r2X, r2Y);
   }
 
-  // 整個題目出現在上排與下排牙齒的中間
   const panelW = min(520, max(340, width * 0.44), width - 48);
   const innerW = panelW - 44;
 
@@ -2938,17 +3085,8 @@ function drawRightSidekickAndQuiz() {
     text(qLines[i], panelX, qStartY + i * qLineH);
   }
 
-  const hoverCircle =
-    mouseX >= circleX - optBtnW * 0.5 &&
-    mouseX <= circleX + optBtnW * 0.5 &&
-    mouseY >= btnY - optBtnH * 0.5 &&
-    mouseY <= btnY + optBtnH * 0.5;
-
-  const hoverCross =
-    mouseX >= crossX - optBtnW * 0.5 &&
-    mouseX <= crossX + optBtnW * 0.5 &&
-    mouseY >= btnY - optBtnH * 0.5 &&
-    mouseY <= btnY + optBtnH * 0.5;
+  const hoverCircle = isPointInsideRect(mouseX, mouseY, quizUI.circleBtn);
+  const hoverCross = isPointInsideRect(mouseX, mouseY, quizUI.crossBtn);
 
   stroke(25, 95, 60);
   strokeWeight(2);
@@ -2995,11 +3133,7 @@ function drawRightSidekickAndQuiz() {
       text(explainLines[i], panelX, exStartY + i * exLineH);
     }
 
-    const hoverNext =
-      mouseX >= panelX - nextW * 0.5 &&
-      mouseX <= panelX + nextW * 0.5 &&
-      mouseY >= nextY - nextBtnH * 0.5 &&
-      mouseY <= nextY + nextBtnH * 0.5;
+    const hoverNext = isPointInsideRect(mouseX, mouseY, quizUI.nextBtn);
 
     stroke(25, 65, 115);
     strokeWeight(1.8);
@@ -3015,7 +3149,7 @@ function drawRightSidekickAndQuiz() {
   pop();
 }
 
-// 三題作答完畢後，只顯示「進入下一關」按鈕（背景透明、每個字各自左右移動並變色）
+// 三題作答完畢後，只顯示「進入下一關」按鈕
 function drawQuizSummaryDialog() {
   if (currentQuestionNum <= TOTAL_QUIZ_COUNT) return;
 
@@ -3031,11 +3165,7 @@ function drawQuizSummaryDialog() {
 
   quizUI.nextBtn = { x: nextStageX, y: nextStageY, w: nextStageW, h: nextStageH };
 
-  const hoverNextStage =
-    mouseX >= nextStageX - nextStageW * 0.5 &&
-    mouseX <= nextStageX + nextStageW * 0.5 &&
-    mouseY >= nextStageY - nextStageH * 0.5 &&
-    mouseY <= nextStageY + nextStageH * 0.5;
+  const hoverNextStage = isPointInsideRect(mouseX, mouseY, quizUI.nextBtn);
 
   rectMode(CENTER);
   noFill();
@@ -3086,7 +3216,11 @@ function drawMouthScene() {
     cavityFound = true;
   }
 
-  const showMagnifier = isSweatingAndNoseMoving;
+  const hoveringTouchBtn =
+    isPointInsideRect(mouseX, mouseY, touchNavButtons.left) ||
+    isPointInsideRect(mouseX, mouseY, touchNavButtons.right);
+
+  const showMagnifier = isSweatingAndNoseMoving && !hoveringTouchBtn;
 
   let shakeOffsetX = 0;
   if (shakeFramesRemaining > 0) {
@@ -3106,6 +3240,8 @@ function drawMouthScene() {
   drawQuizSummaryDialog();
 
   pop();
+
+  drawTouchMoveButtons();
 
   if (!showMagnifier) {
     cursor(ARROW);
@@ -3140,17 +3276,8 @@ function drawChallengeBoxAboveChar2() {
     declineBtn: { x: declineX, y: btnY, w: btnW, h: btnH }
   };
 
-  const hoverAccept =
-    mouseX >= acceptX - btnW * 0.5 &&
-    mouseX <= acceptX + btnW * 0.5 &&
-    mouseY >= btnY - btnH * 0.5 &&
-    mouseY <= btnY + btnH * 0.5;
-
-  const hoverDecline =
-    mouseX >= declineX - btnW * 0.5 &&
-    mouseX <= declineX + btnW * 0.5 &&
-    mouseY >= btnY - btnH * 0.5 &&
-    mouseY <= btnY + btnH * 0.5;
+  const hoverAccept = isPointInsideRect(mouseX, mouseY, challengeBoxUI.acceptBtn);
+  const hoverDecline = isPointInsideRect(mouseX, mouseY, challengeBoxUI.declineBtn);
 
   if (hoverAccept || hoverDecline) {
     cursor(HAND);
@@ -3179,7 +3306,6 @@ function drawChallengeBoxAboveChar2() {
   textSize(14);
   text('歡迎加入牙齒小尖兵挑戰任務\n是否要開始挑戰？', boxX, boxY - 22);
 
-  // 「挑戰」按鈕
   stroke(25, 65, 115);
   strokeWeight(1.8);
   fill(hoverAccept ? color(70, 160, 255) : color(35, 125, 225));
@@ -3190,7 +3316,6 @@ function drawChallengeBoxAboveChar2() {
   textSize(14);
   text('挑戰', acceptX, btnY + 1);
 
-  // 「不挑戰」按鈕
   stroke(75, 85, 100);
   strokeWeight(1.8);
   fill(hoverDecline ? color(175, 185, 200) : color(145, 155, 170));
@@ -3298,21 +3423,16 @@ function drawCharacter1() {
   pop();
 }
 
-function drawStartButton(cx, cy, ps) {
+function drawStartButton(btnRect, ps) {
   push();
 
+  const { x: cx, y: cy, w: btnW, h: btnH } = btnRect;
   rectMode(CENTER);
-  const btnW = max(185, ps * 41);
-  const btnH = max(56, ps * 12.5);
-  startBtn = { x: cx, y: cy, w: btnW, h: btnH };
 
-  const isHover =
-    mouseX >= cx - btnW * 0.5 &&
-    mouseX <= cx + btnW * 0.5 &&
-    mouseY >= cy - btnH * 0.5 &&
-    mouseY <= cy + btnH * 0.5;
+  const isHoverStart = isPointInsideRect(mouseX, mouseY, btnRect);
+  const isHoverGuide = isPointInsideRect(mouseX, mouseY, guideBtn);
 
-  cursor(isHover ? HAND : ARROW);
+  cursor(isHoverStart || isHoverGuide ? HAND : ARROW);
 
   noStroke();
   fill(15, 42, 95);
@@ -3320,7 +3440,7 @@ function drawStartButton(cx, cy, ps) {
 
   stroke(22, 35, 65);
   strokeWeight(max(2.2, ps * 0.65));
-  fill(isHover ? color(56, 152, 255) : color(30, 118, 232));
+  fill(isHoverStart ? color(56, 152, 255) : color(30, 118, 232));
   rect(cx, cy, btnW, btnH, max(10, ps * 1.8));
 
   noStroke();
@@ -3337,6 +3457,33 @@ function drawStartButton(cx, cy, ps) {
   pop();
 }
 
+// 繪製起始畫面「遊戲開始」按鈕下方的「遊戲說明」按鈕
+function drawGuideButtonBelowStart(btnRect, ps) {
+  push();
+  const { x: cx, y: cy, w: btnW, h: btnH } = btnRect;
+  rectMode(CENTER);
+
+  const isHover = isPointInsideRect(mouseX, mouseY, btnRect);
+
+  noStroke();
+  fill(12, 24, 48, 130);
+  rect(cx, cy + max(4, ps * 0.7), btnW, btnH, max(9, ps * 1.6));
+
+  stroke(255, 255, 255);
+  strokeWeight(max(2, ps * 0.55));
+  fill(isHover ? color(48, 62, 92, 245) : color(24, 34, 54, 225));
+  rect(cx, cy, btnW, btnH, max(9, ps * 1.6));
+
+  noStroke();
+  fill(255, 255, 255);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(max(18, ps * 4.2));
+  text('遊戲說明', cx, cy + 1);
+
+  pop();
+}
+
 function recordStageAnswer(isCorrect) {
   stageAnsweredCount++;
   if (isCorrect) {
@@ -3348,27 +3495,56 @@ function recordStageAnswer(isCorrect) {
   }
 }
 
-function mousePressed() {
+// 統一處理滑鼠或觸控點擊事件
+function handlePointerPressAt(px, py) {
+  if (currentScene === 'start' && showingInstructions) {
+    if (isPointInsideRect(px, py, guideBackBtn)) {
+      showingInstructions = false;
+      cursor(ARROW);
+    }
+    return;
+  }
+
+  if (currentScene === 'start') {
+    if (isPointInsideRect(px, py, startBtn)) {
+      showingInstructions = false;
+      clearTouchMoveStates();
+      spawnCharacter1();
+      spawnCharacter2();
+      currentScene = 'clinic';
+      cursor(ARROW);
+      return;
+    }
+    if (isPointInsideRect(px, py, guideBtn)) {
+      showingInstructions = true;
+      cursor(ARROW);
+      return;
+    }
+    return;
+  }
+
+  if (
+    currentScene === 'clinic' ||
+    currentScene === 'mouth' ||
+    currentScene === 'next_stage' ||
+    currentScene === 'after_stage'
+  ) {
+    if (isPointInsideRect(px, py, touchNavButtons.left)) {
+      handleDirectionButtonPress('left');
+      return;
+    }
+    if (isPointInsideRect(px, py, touchNavButtons.right)) {
+      handleDirectionButtonPress('right');
+      return;
+    }
+  }
+
   if (currentScene === 'after_stage') {
-    const rBtn = settlementButtons.retry;
-    const hBtn = settlementButtons.home;
-    if (
-      rBtn &&
-      mouseX >= rBtn.x - rBtn.w * 0.5 &&
-      mouseX <= rBtn.x + rBtn.w * 0.5 &&
-      mouseY >= rBtn.y - rBtn.h * 0.5 &&
-      mouseY <= rBtn.y + rBtn.h * 0.5
-    ) {
+    if (isPointInsideRect(px, py, settlementButtons.retry)) {
       enterNextStageScene();
       return;
     }
-    if (
-      hBtn &&
-      mouseX >= hBtn.x - hBtn.w * 0.5 &&
-      mouseX <= hBtn.x + hBtn.w * 0.5 &&
-      mouseY >= hBtn.y - hBtn.h * 0.5 &&
-      mouseY <= hBtn.y + hBtn.h * 0.5
-    ) {
+    if (isPointInsideRect(px, py, settlementButtons.home)) {
       resetToStartScene();
       return;
     }
@@ -3377,14 +3553,7 @@ function mousePressed() {
 
   if (currentScene === 'next_stage') {
     if (stageFailedVisible) {
-      const rBtn = stageFailReturnBtn;
-      if (
-        rBtn &&
-        mouseX >= rBtn.x - rBtn.w * 0.5 &&
-        mouseX <= rBtn.x + rBtn.w * 0.5 &&
-        mouseY >= rBtn.y - rBtn.h * 0.5 &&
-        mouseY <= rBtn.y + rBtn.h * 0.5
-      ) {
+      if (isPointInsideRect(px, py, stageFailReturnBtn)) {
         resetToStartScene();
       }
       return;
@@ -3395,12 +3564,7 @@ function mousePressed() {
         if (stageActiveQuestion.type === 'mcq') {
           for (let i = 0; i < stageMcqRects.length; i++) {
             const r = stageMcqRects[i];
-            if (
-              mouseX >= r.x - r.w * 0.5 &&
-              mouseX <= r.x + r.w * 0.5 &&
-              mouseY >= r.y - r.h * 0.5 &&
-              mouseY <= r.y + r.h * 0.5
-            ) {
+            if (isPointInsideRect(px, py, r)) {
               const isCorrect = r.index === stageActiveQuestion.answer;
               stageAnswerState = { chosen: r.index, isCorrect };
               recordStageAnswer(isCorrect);
@@ -3408,20 +3572,8 @@ function mousePressed() {
             }
           }
         } else {
-          const cBtn = stageTfRects.circle;
-          const xBtn = stageTfRects.cross;
-          const clickedCircle =
-            cBtn &&
-            mouseX >= cBtn.x - cBtn.w * 0.5 &&
-            mouseX <= cBtn.x + cBtn.w * 0.5 &&
-            mouseY >= cBtn.y - cBtn.h * 0.5 &&
-            mouseY <= cBtn.y + cBtn.h * 0.5;
-          const clickedCross =
-            xBtn &&
-            mouseX >= xBtn.x - xBtn.w * 0.5 &&
-            mouseX <= xBtn.x + xBtn.w * 0.5 &&
-            mouseY >= xBtn.y - xBtn.h * 0.5 &&
-            mouseY <= xBtn.y + xBtn.h * 0.5;
+          const clickedCircle = isPointInsideRect(px, py, stageTfRects.circle);
+          const clickedCross = isPointInsideRect(px, py, stageTfRects.cross);
 
           if (clickedCircle || clickedCross) {
             const chosen = clickedCircle ? 'O' : 'X';
@@ -3431,21 +3583,12 @@ function mousePressed() {
             return;
           }
         }
-      } else if (stageTfRects.next) {
-        const nBtn = stageTfRects.next;
-        const clickedNext =
-          mouseX >= nBtn.x - nBtn.w * 0.5 &&
-          mouseX <= nBtn.x + nBtn.w * 0.5 &&
-          mouseY >= nBtn.y - nBtn.h * 0.5 &&
-          mouseY <= nBtn.y + nBtn.h * 0.5;
-
-        if (clickedNext) {
-          const finishedAll = stageAnsweredCount >= NEXT_STAGE_TARGET_ANSWERS;
-          stageActiveQuestion = null;
-          stageAnswerState = null;
-          if (finishedAll) {
-            enterAfterStageScene();
-          }
+      } else if (stageTfRects.next && isPointInsideRect(px, py, stageTfRects.next)) {
+        const finishedAll = stageAnsweredCount >= NEXT_STAGE_TARGET_ANSWERS;
+        stageActiveQuestion = null;
+        stageAnswerState = null;
+        if (finishedAll) {
+          enterAfterStageScene();
         }
       }
       return;
@@ -3454,77 +3597,30 @@ function mousePressed() {
     return;
   }
 
-  if (currentScene === 'start') {
-    const clickedStart =
-      mouseX >= startBtn.x - startBtn.w * 0.5 &&
-      mouseX <= startBtn.x + startBtn.w * 0.5 &&
-      mouseY >= startBtn.y - startBtn.h * 0.5 &&
-      mouseY <= startBtn.y + startBtn.h * 0.5;
-
-    if (clickedStart) {
-      spawnCharacter1();
-      spawnCharacter2();
-      currentScene = 'clinic';
-      cursor(ARROW);
-    }
-  } else if (currentScene === 'clinic') {
+  if (currentScene === 'clinic') {
     if (char2.active && char2.isCrouching) {
-      const aBtn = challengeBoxUI.acceptBtn;
-      const dBtn = challengeBoxUI.declineBtn;
-
-      const clickedAccept =
-        mouseX >= aBtn.x - aBtn.w * 0.5 &&
-        mouseX <= aBtn.x + aBtn.w * 0.5 &&
-        mouseY >= aBtn.y - aBtn.h * 0.5 &&
-        mouseY <= aBtn.y + aBtn.h * 0.5;
-
-      const clickedDecline =
-        mouseX >= dBtn.x - dBtn.w * 0.5 &&
-        mouseX <= dBtn.x + dBtn.w * 0.5 &&
-        mouseY >= dBtn.y - dBtn.h * 0.5 &&
-        mouseY <= dBtn.y + dBtn.h * 0.5;
-
-      if (clickedAccept) {
+      if (isPointInsideRect(px, py, challengeBoxUI.acceptBtn)) {
         challengeChoice = 'accept';
         enterMouthChallengeScene();
         return;
       }
 
-      if (clickedDecline) {
+      if (isPointInsideRect(px, py, challengeBoxUI.declineBtn)) {
         resetToStartScene();
         return;
       }
     }
   } else if (currentScene === 'mouth') {
     if (currentQuestionNum > TOTAL_QUIZ_COUNT) {
-      const nBtn = quizUI.nextBtn;
-      const clickedNextStage =
-        mouseX >= nBtn.x - nBtn.w * 0.5 &&
-        mouseX <= nBtn.x + nBtn.w * 0.5 &&
-        mouseY >= nBtn.y - nBtn.h * 0.5 &&
-        mouseY <= nBtn.y + nBtn.h * 0.5;
-
-      if (clickedNextStage) {
+      if (isPointInsideRect(px, py, quizUI.nextBtn)) {
         enterNextStageScene();
       }
       return;
     }
 
     if (cavityFound && currentQuiz) {
-      const cBtn = quizUI.circleBtn;
-      const xBtn = quizUI.crossBtn;
-
-      const clickedCircle =
-        mouseX >= cBtn.x - cBtn.w * 0.5 &&
-        mouseX <= cBtn.x + cBtn.w * 0.5 &&
-        mouseY >= cBtn.y - cBtn.h * 0.5 &&
-        mouseY <= cBtn.y + cBtn.h * 0.5;
-
-      const clickedCross =
-        mouseX >= xBtn.x - xBtn.w * 0.5 &&
-        mouseX <= xBtn.x + xBtn.w * 0.5 &&
-        mouseY >= xBtn.y - xBtn.h * 0.5 &&
-        mouseY <= xBtn.y + xBtn.h * 0.5;
+      const clickedCircle = isPointInsideRect(px, py, quizUI.circleBtn);
+      const clickedCross = isPointInsideRect(px, py, quizUI.crossBtn);
 
       if (!quizAnswerResult && (clickedCircle || clickedCross)) {
         const chosen = clickedCircle ? 'O' : 'X';
@@ -3542,20 +3638,52 @@ function mousePressed() {
         return;
       }
 
-      if (quizAnswerResult) {
-        const nBtn = quizUI.nextBtn;
-        const clickedNext =
-          mouseX >= nBtn.x - nBtn.w * 0.5 &&
-          mouseX <= nBtn.x + nBtn.w * 0.5 &&
-          mouseY >= nBtn.y - nBtn.h * 0.5 &&
-          mouseY <= nBtn.y + nBtn.h * 0.5;
-
-        if (clickedNext) {
-          advanceToNextQuestionOrFinish();
-        }
+      if (quizAnswerResult && isPointInsideRect(px, py, quizUI.nextBtn)) {
+        advanceToNextQuestionOrFinish();
       }
     }
   }
+}
+
+function mousePressed() {
+  handlePointerPressAt(mouseX, mouseY);
+}
+
+function mouseReleased() {
+  handleDirectionButtonRelease('left');
+  handleDirectionButtonRelease('right');
+}
+
+function touchStarted() {
+  if (touches && touches.length > 0) {
+    for (let i = 0; i < touches.length; i++) {
+      handlePointerPressAt(touches[i].x, touches[i].y);
+    }
+    return false;
+  }
+  handlePointerPressAt(mouseX, mouseY);
+  return false;
+}
+
+function touchEnded() {
+  if (!touches || touches.length === 0) {
+    clearTouchMoveStates();
+    return false;
+  }
+
+  let stillLeft = false;
+  let stillRight = false;
+  for (let i = 0; i < touches.length; i++) {
+    if (isPointInsideRect(touches[i].x, touches[i].y, touchNavButtons.left)) {
+      stillLeft = true;
+    }
+    if (isPointInsideRect(touches[i].x, touches[i].y, touchNavButtons.right)) {
+      stillRight = true;
+    }
+  }
+  touchHeldLeft = stillLeft;
+  touchHeldRight = stillRight;
+  return false;
 }
 
 function px(ox, oy, ps, gx, gy, gw, gh, col) {
